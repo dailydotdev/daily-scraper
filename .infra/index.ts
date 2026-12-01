@@ -1,4 +1,5 @@
 import { Input } from '@pulumi/pulumi';
+import * as k8s from '@pulumi/kubernetes';
 import {
   config,
   createServiceAccountAndGrantRoles, deployApplicationSuite,
@@ -33,6 +34,19 @@ const maxMemory = 2560
 
 const namespace = isAdhocEnv ? 'local' : 'daily';
 
+// The HPA reads both CPU and memory, and both sit near their targets, so it
+// used to add and remove pods every few minutes. Each new pod could need a new
+// spot node, and the node was removed again minutes later. Scale up as before,
+// but only scale down after 10 minutes of lower load, one pod a minute.
+const hpaBehavior: k8s.types.input.autoscaling.v2.HorizontalPodAutoscalerBehavior =
+  {
+    scaleDown: {
+      stabilizationWindowSeconds: 600,
+      policies: [{ type: 'Pods', value: 1, periodSeconds: 60 }],
+      selectPolicy: 'Min',
+    },
+  };
+
 const envVars = config.requireObject<Record<string, string>>('env');
 
 deployApplicationSuite({
@@ -65,6 +79,7 @@ deployApplicationSuite({
       initialDelaySeconds: 10,
     },
     metric: { type: 'memory_cpu', cpu: 150, memory: 150 },
+    hpaBehavior,
     ports: [{ containerPort: 3000, name: 'http' }],
     servicePorts: [{ targetPort: 3000, port: 80, name: 'http' }],
     createService: true,
