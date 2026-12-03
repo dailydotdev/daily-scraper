@@ -1,5 +1,6 @@
 import * as puppeteer from 'puppeteer';
 import { PuppeteerLifeCycleEvent } from 'puppeteer';
+import { GuardPageOptions, newGuardedPage } from '../ssrf';
 
 type Scraper<T> = (
   page: puppeteer.Page,
@@ -11,8 +12,9 @@ export async function scrape<T>(
   browser: puppeteer.Browser,
   scraper: Scraper<T>,
   waitUntil: PuppeteerLifeCycleEvent = 'load',
+  guard: GuardPageOptions = {},
 ): Promise<T> {
-  const page = await browser.newPage();
+  const page = await newGuardedPage(browser, guard);
   try {
     const res = await page.goto(url, {
       waitUntil,
