@@ -21,7 +21,7 @@ The scraper can find the icon, RSS feed, name, and other relevant information fo
 
 ## Stack
 
-* Node v16.20.0 (a `.nvmrc` is presented for [nvm](https://github.com/nvm-sh/nvm) users).
+* Node v24 (a `.nvmrc` is presented for [nvm](https://github.com/nvm-sh/nvm) users).
 
 * NPM for managing dependencies.
 
