@@ -1,7 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import * as puppeteer from 'puppeteer';
 import { scrape, scrapeSiteName } from '../src/scrape';
-import { setupStaticServer } from './helpers';
+import { allowLocalhost, setupStaticServer } from './helpers';
 
 let app: FastifyInstance;
 let browser: puppeteer.Browser;
@@ -21,6 +21,8 @@ it('should scrape the site name', async () => {
     'http://localhost:6789/siteName.html',
     browser,
     scrapeSiteName,
+    'load',
+    allowLocalhost,
   );
   expect(res).toMatchSnapshot();
 });
@@ -30,6 +32,8 @@ it('should fallback to title', async () => {
     'http://localhost:6789/title.html',
     browser,
     scrapeSiteName,
+    'load',
+    allowLocalhost,
   );
   expect(res).toEqual('Daily');
 });
@@ -39,6 +43,8 @@ it('should return null when no site name', async () => {
     'http://localhost:6789/noMeta.html',
     browser,
     scrapeSiteName,
+    'load',
+    allowLocalhost,
   );
   expect(res).toEqual(null);
 });

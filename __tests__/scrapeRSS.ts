@@ -1,7 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import * as puppeteer from 'puppeteer';
 import { scrape, scrapeRssLink } from '../src/scrape';
-import { setupStaticServer } from './helpers';
+import { allowLocalhost, setupStaticServer } from './helpers';
 
 let app: FastifyInstance;
 let browser: puppeteer.Browser;
@@ -21,6 +21,8 @@ it('should scrape a single rss', async () => {
     'http://localhost:6789/singleRSS.html',
     browser,
     scrapeRssLink,
+    'load',
+    allowLocalhost,
   );
   expect(res).toMatchSnapshot();
 });
@@ -30,6 +32,8 @@ it('should scrape a single rss with no title', async () => {
     'http://localhost:6789/singleRSSNoTitle.html',
     browser,
     scrapeRssLink,
+    'load',
+    allowLocalhost,
   );
   expect(res).toMatchSnapshot();
 });
@@ -39,6 +43,8 @@ it('should scrape multiple rss', async () => {
     'http://localhost:6789/multipleRSS.html',
     browser,
     scrapeRssLink,
+    'load',
+    allowLocalhost,
   );
   expect(res).toMatchSnapshot();
 });
@@ -48,6 +54,8 @@ it('should scrape multiple rss and filter feeds without title', async () => {
     'http://localhost:6789/multipleRSSNoTitle.html',
     browser,
     scrapeRssLink,
+    'load',
+    allowLocalhost,
   );
   expect(res).toMatchSnapshot();
 });
@@ -57,6 +65,8 @@ it('should scrape relative rss', async () => {
     'http://localhost:6789/relativeRSS.html',
     browser,
     scrapeRssLink,
+    'load',
+    allowLocalhost,
   );
   expect(res).toMatchSnapshot();
 });
@@ -66,6 +76,8 @@ it('should not find rss', async () => {
     'http://localhost:6789/noMeta.html',
     browser,
     scrapeRssLink,
+    'load',
+    allowLocalhost,
   );
   expect(res).toMatchSnapshot();
 });

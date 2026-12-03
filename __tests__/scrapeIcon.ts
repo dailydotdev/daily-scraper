@@ -1,7 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import * as puppeteer from 'puppeteer';
 import { scrape, scrapeIcon } from '../src/scrape';
-import { setupStaticServer } from './helpers';
+import { allowLocalhost, setupStaticServer } from './helpers';
 
 let app: FastifyInstance;
 let browser: puppeteer.Browser;
@@ -21,6 +21,8 @@ it('should scrape a the best resolution icon', async () => {
     'http://localhost:6789/icon.html',
     browser,
     scrapeIcon,
+    'load',
+    allowLocalhost,
   );
   expect(res).toMatchSnapshot();
 });
@@ -30,6 +32,8 @@ it('should scrape icon if size is not available', async () => {
     'http://localhost:6789/iconNoSize.html',
     browser,
     scrapeIcon,
+    'load',
+    allowLocalhost,
   );
   expect(res).toMatchSnapshot();
 });
@@ -39,6 +43,8 @@ it('should fallback to apple-touch-icon when icon is not available', async () =>
     'http://localhost:6789/appleTouchIcon.html',
     browser,
     scrapeIcon,
+    'load',
+    allowLocalhost,
   );
   expect(res).toMatchSnapshot();
 });
@@ -48,6 +54,8 @@ it('should fallback to msapplication-TileImage', async () => {
     'http://localhost:6789/tileImage.html',
     browser,
     scrapeIcon,
+    'load',
+    allowLocalhost,
   );
   expect(res).toMatchSnapshot();
 });
@@ -57,6 +65,8 @@ it('should fallback to shortcut icon', async () => {
     'http://localhost:6789/shortcutImage.html',
     browser,
     scrapeIcon,
+    'load',
+    allowLocalhost,
   );
   expect(res).toMatchSnapshot();
 });
@@ -66,6 +76,8 @@ it('should return absolute url', async () => {
     'http://localhost:6789/relIcon.html',
     browser,
     scrapeIcon,
+    'load',
+    allowLocalhost,
   );
   expect(res).toMatchSnapshot();
 });
@@ -75,6 +87,8 @@ it('should return null when no image', async () => {
     'http://localhost:6789/noMeta.html',
     browser,
     scrapeIcon,
+    'load',
+    allowLocalhost,
   );
   expect(res).toEqual(null);
 });

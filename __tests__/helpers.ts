@@ -2,6 +2,10 @@ import * as http from 'http';
 import { join } from 'path';
 import fastify, { FastifyInstance } from 'fastify';
 import fastifyStatic from 'fastify-static';
+import { GuardPageOptions } from '../src/ssrf';
+
+// The fixtures are served from localhost, which the SSRF guard blocks.
+export const allowLocalhost: GuardPageOptions = { allowPrivate: true };
 
 export const setupStaticServer = async (
   rss?: string,

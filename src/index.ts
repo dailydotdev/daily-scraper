@@ -1,5 +1,5 @@
 import fastify from 'fastify';
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import helmet from 'fastify-helmet';
 import * as fastJson from 'fast-json-stringify';
 // import * as rateLimit from 'fastify-rate-limit';
@@ -21,6 +21,12 @@ import {
   RSS,
 } from './scrape';
 import { Pdf, PdfType, Screenshot, ScreenshotType } from './types';
+import {
+  assertAllowedUrl,
+  BlockedDestinationError,
+  GuardPageOptions,
+  newGuardedPage,
+} from './ssrf';
 
 export const stringifyHealthCheck = fastJson({
   type: 'object',
@@ -110,6 +116,10 @@ const pptrPool = genericPool.createPool(
       puppeteer.launch({
         headless: true,
         args: ['--disable-dev-shm-usage', '--disable-gpu', '--no-sandbox'],
+        // Puppeteer turns Chrome's popup blocker off by default. Popups open
+        // in new pages that the SSRF request guard is not attached to, and
+        // nothing here needs them, so keep the blocker on.
+        ignoreDefaultArgs: ['--disable-popup-blocking'],
       }),
     destroy: (client) => client.close(),
   },
@@ -155,8 +165,50 @@ const acquireAndRelease = async <T>(
   }
 };
 
-export default function app(): FastifyInstance {
+export interface AppOptions {
+  /**
+   * Lets the browser reach private and loopback destinations. Tests only (the
+   * fixtures are served from localhost); never set in production.
+   */
+  allowPrivateDestinations?: boolean;
+}
+
+export default function app({
+  allowPrivateDestinations: allowPrivate = false,
+}: AppOptions = {}): FastifyInstance {
   const isProd = process.env.NODE_ENV === 'production';
+
+  const guardFor = (req: FastifyRequest): GuardPageOptions => ({
+    allowPrivate,
+    onBlocked: (url, reason) =>
+      req.log.warn({ url, reason }, 'blocked browser request'),
+  });
+
+  /**
+   * Rejects the incoming URL with 400 when it points somewhere the scraper
+   * must not go. Returns true when the request was rejected. DNS failures are
+   * left to the browser (which fails the same way, and the page guard aborts
+   * unresolvable hosts anyway) to keep the previous "unavailable" responses.
+   */
+  const rejectBlockedUrl = async (
+    req: FastifyRequest,
+    res: FastifyReply,
+    url: string,
+  ): Promise<boolean> => {
+    try {
+      await assertAllowedUrl(url, { allowPrivate });
+      return false;
+    } catch (err) {
+      if (err instanceof BlockedDestinationError) {
+        req.log.warn({ url, reason: err.reason }, 'rejected url');
+        res
+          .status(400)
+          .send({ error: 'url is not allowed', reason: err.reason });
+        return true;
+      }
+      return false;
+    }
+  };
 
   const app = fastify({
     logger: true,
@@ -219,6 +271,9 @@ export default function app(): FastifyInstance {
       if (!url || !url.length) {
         return res.status(400).send();
       }
+      if (await rejectBlockedUrl(req, res, url)) {
+        return;
+      }
       req.log.info({ url }, 'starting to scrape source');
       try {
         await acquireAndRelease(async (browser) => {
@@ -250,6 +305,8 @@ export default function app(): FastifyInstance {
               }
               return source;
             },
+            'load',
+            guardFor(req),
           );
           if (data.type === 'rss') {
             const url = data.rss;
@@ -259,6 +316,7 @@ export default function app(): FastifyInstance {
                 browser,
                 scrapeSource,
                 'domcontentloaded',
+                guardFor(req),
               );
             } catch (err) {
               data = { type: 'website', rss: [] };
@@ -285,8 +343,17 @@ export default function app(): FastifyInstance {
       if (!url || !url.length) {
         return res.status(400).send();
       }
+      if (await rejectBlockedUrl(req, res, url)) {
+        return;
+      }
       await acquireAndRelease(async (browser) => {
-        const data = await scrape(url, browser, scrapeMediumVoters);
+        const data = await scrape(
+          url,
+          browser,
+          scrapeMediumVoters,
+          'load',
+          guardFor(req),
+        );
         res.status(200).send(data);
       });
     },
@@ -300,8 +367,11 @@ export default function app(): FastifyInstance {
       },
     },
     async (req, res) => {
+      if (req.body.url && (await rejectBlockedUrl(req, res, req.body.url))) {
+        return;
+      }
       await acquireAndRelease(async (browser) => {
-        const page = await browser.newPage();
+        const page = await newGuardedPage(browser, guardFor(req));
         try {
           const {
             width = 1280,
@@ -356,8 +426,11 @@ export default function app(): FastifyInstance {
       },
     },
     async (req, res) => {
+      if (req.body.url && (await rejectBlockedUrl(req, res, req.body.url))) {
+        return;
+      }
       await acquireAndRelease(async (browser) => {
-        const page = await browser.newPage();
+        const page = await newGuardedPage(browser, guardFor(req));
         try {
           if (req.body.url) {
             await page.setViewport({

@@ -7,7 +7,7 @@ let fileServer: FastifyInstance;
 let app: FastifyInstance;
 
 beforeAll(async () => {
-  app = appFunc();
+  app = appFunc({ allowPrivateDestinations: true });
   return app.ready();
 });
 
