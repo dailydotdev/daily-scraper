@@ -6,7 +6,7 @@ orbs:
 jobs:
   build:
     docker:
-      - image: cimg/node:20.12
+      - image: cimg/node:24.23
     steps:
       - checkout
       - restore_cache:
@@ -56,7 +56,7 @@ jobs:
           tag: $CIRCLE_SHA1
   pulumi_preview:
     docker:
-      - image: cimg/node:20.12
+      - image: cimg/node:24.23
     steps:
       - checkout
       - pulumi/login
@@ -71,7 +71,7 @@ jobs:
   pulumi_up:
     circleci_ip_ranges: true
     docker:
-      - image: cimg/node:20.12
+      - image: cimg/node:24.23
     environment:
       USE_GKE_GCLOUD_AUTH_PLUGIN: 'True'
     steps:

@@ -1,4 +1,4 @@
-FROM node:20-slim
+FROM node:24-bookworm-slim
 
 RUN mkdir -p /opt/app
 WORKDIR /opt/app
