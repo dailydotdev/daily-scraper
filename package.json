@@ -31,9 +31,10 @@
     "feedparser": "^2.2.10",
     "generic-pool": "^3.8.2",
     "ipaddr.js": "^2.5.0",
-    "puppeteer": "24.34.0"
+    "puppeteer": "25.19.0"
   },
   "devDependencies": {
+    "@babel/plugin-transform-modules-commonjs": "^7.29.17",
     "@fastify/static": "^9.3.0",
     "@types/feedparser": "^2.2.4",
     "@types/generic-pool": "^3.1.10",
