@@ -1,7 +1,11 @@
 import { FastifyInstance } from 'fastify';
 import * as puppeteer from 'puppeteer';
 import { scrape, scrapeIcon } from '../src/scrape';
-import { allowLocalhost, setupStaticServer } from './helpers';
+import {
+  allowLocalhost,
+  closeStaticServer,
+  setupStaticServer,
+} from './helpers';
 
 let app: FastifyInstance;
 let browser: puppeteer.Browser;
@@ -12,7 +16,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await app.close();
+  await closeStaticServer(app);
   await browser.close();
 });
 

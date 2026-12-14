@@ -35,6 +35,9 @@ USER pptruser
 
 RUN npm i --only=prod
 
+# Install the Chrome build Puppeteer expects; fails the build if it can't.
+RUN npx --no-install puppeteer browsers install chrome
+
 COPY build ./
 
 CMD ["npm", "run", "start"]

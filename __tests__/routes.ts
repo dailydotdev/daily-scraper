@@ -1,6 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import * as request from 'supertest';
-import { setupStaticServer } from './helpers';
+import { closeStaticServer, setupStaticServer } from './helpers';
 import appFunc from '../src';
 
 let fileServer: FastifyInstance;
@@ -11,7 +11,7 @@ beforeAll(async () => {
   return app.ready();
 });
 
-afterEach(() => fileServer.close());
+afterEach(() => closeStaticServer(fileServer));
 
 afterAll(() => app.close());
 
