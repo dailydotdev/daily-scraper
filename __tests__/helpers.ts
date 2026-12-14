@@ -1,7 +1,6 @@
-import * as http from 'http';
 import { join } from 'path';
 import fastify, { FastifyInstance } from 'fastify';
-import fastifyStatic from 'fastify-static';
+import fastifyStatic, { SetHeadersResponse } from '@fastify/static';
 import { GuardPageOptions } from '../src/ssrf';
 
 // The fixtures are served from localhost, which the SSRF guard blocks.
@@ -15,7 +14,7 @@ export const setupStaticServer = async (
   app.register(fastifyStatic, {
     root: join(__dirname, 'fixture'),
     prefix: '/',
-    setHeaders(res: http.ServerResponse, path: string): void {
+    setHeaders(res: SetHeadersResponse, path: string): void {
       if (rss && path.indexOf(rss) > -1) {
         res.setHeader('content-type', 'application/rss+xml');
       }
@@ -31,6 +30,6 @@ export const setupStaticServer = async (
       res.sendFile(index);
     });
   }
-  await app.listen(6789);
+  await app.listen({ port: 6789 });
   return app;
 };

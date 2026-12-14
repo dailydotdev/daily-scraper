@@ -1,8 +1,7 @@
-import fastify from 'fastify';
+import fastify, { LogController } from 'fastify';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import helmet from 'fastify-helmet';
-import * as fastJson from 'fast-json-stringify';
-// import * as rateLimit from 'fastify-rate-limit';
+import helmet from '@fastify/helmet';
+// import rateLimit from '@fastify/rate-limit';
 import * as puppeteer from 'puppeteer';
 import * as genericPool from 'generic-pool';
 import cors from '@fastify/cors';
@@ -28,14 +27,31 @@ import {
   newGuardedPage,
 } from './ssrf';
 
-export const stringifyHealthCheck = fastJson({
+// Serialized by fastify's own fast-json-stringify compiler.
+const healthCheck = {
   type: 'object',
   properties: {
     status: {
       type: 'string',
     },
   },
-});
+};
+const healthCheckSchema = { response: { 200: healthCheck, 503: healthCheck } };
+
+/**
+ * Fastify 3's `disableRequestLogging` dropped only the per-request access
+ * lines. Fastify 5's also drops the error, 404 and stream logs, so silence just
+ * the access lines and keep the rest.
+ */
+class AccessLogController extends LogController {
+  incomingRequest(): void {
+    // Not logged.
+  }
+
+  requestCompleted(): void {
+    // Not logged.
+  }
+}
 
 interface ScrapeSourceWebsite {
   type: 'website';
@@ -212,8 +228,13 @@ export default function app({
 
   const app = fastify({
     logger: true,
-    disableRequestLogging: true,
+    logController: new AccessLogController(),
+    // Fastify 3 took the request id from this header; 5 ignores it by default.
+    requestIdHeader: 'request-id',
     trustProxy: isProd,
+    // Fastify 4+ adds a HEAD route for every GET by default. Fastify 3 did
+    // not, and a HEAD on /scrape/* would run a full browser scrape.
+    exposeHeadRoutes: false,
   });
   app.server.keepAliveTimeout = 650 * 1000;
 
@@ -225,34 +246,57 @@ export default function app({
     app.log.fatal({ err }, 'failed to destroy a puppeteer instance');
   });
 
-  app.register(helmet);
+  // Pinned to the headers fastify-helmet 5 (helmet 4) sent. Later helmet
+  // majors add cross-origin and origin-agent-cluster headers, a form-action
+  // CSP directive and a longer HSTS max-age by default.
+  app.register(helmet, {
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'self'"],
+        baseUri: ["'self'"],
+        blockAllMixedContent: [],
+        fontSrc: ["'self'", 'https:', 'data:'],
+        frameAncestors: ["'self'"],
+        imgSrc: ["'self'", 'data:'],
+        objectSrc: ["'none'"],
+        scriptSrc: ["'self'"],
+        scriptSrcAttr: ["'none'"],
+        styleSrc: ["'self'", 'https:', "'unsafe-inline'"],
+        upgradeInsecureRequests: [],
+      },
+    },
+    crossOriginOpenerPolicy: false,
+    crossOriginResourcePolicy: false,
+    originAgentCluster: false,
+    strictTransportSecurity: { maxAge: 15552000, includeSubDomains: true },
+  });
   app.register(cors, {
     origin: isProd ? /^(?:https:\/\/)?(?:[\w-]+\.)*daily\.dev$/ : true,
     credentials: true,
+    // @fastify/cors 7 allowed these by default; current majors only GET,HEAD,POST.
+    methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
   });
   app.register(trace, { enabled: isProd });
   app.register(auth, { secret: process.env.ACCESS_SECRET });
 
-  app.addHook('onClose', async (instance, done) => {
+  app.addHook('onClose', async () => {
     await pptrPool.drain();
     await pptrPool.clear();
-    done();
   });
 
-  app.get('/health', (req, res) => {
+  app.get('/health', { schema: healthCheckSchema }, (req, res) => {
     res.type('application/health+json');
-    res.send(stringifyHealthCheck({ status: 'ok' }));
+    res.send({ status: 'ok' });
   });
 
-  app.get('/ready', (req, res) => {
+  app.get('/ready', { schema: healthCheckSchema }, (req, res) => {
     const isBusy = pptrPool.available === 0;
     res.type('application/health+json');
     if (isBusy) {
-      res
-        .status(503)
-        .send(stringifyHealthCheck({ status: 'no available resources' }));
+      res.status(503).send({ status: 'no available resources' });
     } else {
-      res.send(stringifyHealthCheck({ status: 'ok' }));
+      res.send({ status: 'ok' });
     }
   });
 
