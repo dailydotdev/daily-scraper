@@ -11,7 +11,7 @@ RUN apt-get update \
     && wget -q -O - https://dl-ssl.google.com/linux/linux_signing_key.pub | apt-key add - \
     && sh -c 'echo "deb [arch=amd64] http://dl.google.com/linux/chrome/deb/ stable main" >> /etc/apt/sources.list.d/google.list' \
     && apt-get update \
-    && apt-get install -y google-chrome-stable fonts-roboto fonts-noto fonts-noto-color-emoji libxss1 \
+    && apt-get install -y google-chrome-stable fonts-roboto fonts-noto fonts-noto-color-emoji libxss1 unzip \
       --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
@@ -34,6 +34,9 @@ RUN chown -R pptruser:pptruser package.json package-lock.json ./
 USER pptruser
 
 RUN npm i --only=prod
+
+# Install the Chrome build Puppeteer expects; fails the build if it can't.
+RUN npx --no-install puppeteer browsers install chrome
 
 COPY build ./
 
