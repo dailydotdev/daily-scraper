@@ -362,7 +362,7 @@ export default function app({
                 'domcontentloaded',
                 guardFor(req),
               );
-            } catch (err) {
+            } catch {
               data = { type: 'website', rss: [] };
             }
             data.rss = [{ title: 'RSS', url }];
