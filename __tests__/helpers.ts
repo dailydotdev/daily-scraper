@@ -33,10 +33,3 @@ export const setupStaticServer = async (
   await app.listen({ port: 6789 });
   return app;
 };
-
-// Chrome keeps speculative connections open that never send a request, and
-// closing the server waits for every connection, so drop them first.
-export const closeStaticServer = (app: FastifyInstance): Promise<void> => {
-  app.server.closeAllConnections();
-  return app.close();
-};
