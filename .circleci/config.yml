@@ -1,7 +1,7 @@
 version: 2.1
 orbs:
-  gcp-gcr: circleci/gcp-gcr@0.16.7
-  gcp-cli: circleci/gcp-cli@3.3.0
+  gcp-gcr: circleci/gcp-gcr@0.18.0
+  gcp-cli: circleci/gcp-cli@4.1.0
   pulumi: pulumi/pulumi@2.1.0
 jobs:
   build:
@@ -50,7 +50,12 @@ jobs:
       - gcp-gcr/build-image:
           image: $CIRCLE_PROJECT_REPONAME
           tag: $CIRCLE_SHA1
-      - gcp-gcr/gcr-auth
+      - gcp-gcr/gcr-auth:
+          use_oidc: true
+          oidc_token_version: v3
+      - run:
+          name: Keep the keyless sign-in file out of later steps
+          command: echo 'unset GOOGLE_APPLICATION_CREDENTIALS' >> "$BASH_ENV"
       - gcp-gcr/push-image:
           image: $CIRCLE_PROJECT_REPONAME
           tag: $CIRCLE_SHA1
@@ -60,6 +65,13 @@ jobs:
     steps:
       - checkout
       - pulumi/login
+      - gcp-cli/setup:
+          use_oidc: true
+          oidc_token_version: v3
+          components: gke-gcloud-auth-plugin
+      - run:
+          name: Drop key variables that would override keyless sign-in
+          command: echo 'unset GOOGLE_CREDENTIALS GOOGLE_CLOUD_KEYFILE_JSON GCLOUD_KEYFILE_JSON GCLOUD_SERVICE_KEY' >> "$BASH_ENV"
       - run:
           name: Install dependencies
           command: npm i
@@ -76,7 +88,12 @@ jobs:
       USE_GKE_GCLOUD_AUTH_PLUGIN: 'True'
     steps:
       - checkout
-      - gcp-cli/setup
+      - gcp-cli/setup:
+          use_oidc: true
+          oidc_token_version: v3
+      - run:
+          name: Drop key variables that would override keyless sign-in
+          command: echo 'unset GOOGLE_CREDENTIALS GOOGLE_CLOUD_KEYFILE_JSON GCLOUD_KEYFILE_JSON GCLOUD_SERVICE_KEY' >> "$BASH_ENV"
       - run:
           name: Install GKE Auth plugin
           command: gcloud components install gke-gcloud-auth-plugin
@@ -120,6 +137,8 @@ workflows:
               only:
                 - master
       - gcp-gcr/add-image-tag:
+          use_oidc: true
+          oidc_token_version: v3
           requires:
             - build_and_push_docker
           context: GCR
