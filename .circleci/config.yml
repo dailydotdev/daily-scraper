@@ -3,6 +3,20 @@ orbs:
   gcp-gcr: circleci/gcp-gcr@0.18.0
   gcp-cli: circleci/gcp-cli@4.1.0
   pulumi: pulumi/pulumi@2.1.0
+commands:
+  select-gcp-account:
+    steps:
+      - run:
+          # main/master deploy as circleci@. Every other branch (PRs, Dependabot)
+          # signs in as circleci-branch@, which can read and push images but not
+          # change anything in production.
+          name: Pick the Google Cloud account for this branch
+          command: |
+            case "${CIRCLE_BRANCH:-}" in
+              main|master) echo "Deploy branch: signing in as the deploy account" ;;
+              *) echo 'export OIDC_SERVICE_ACCOUNT_EMAIL=circleci-branch@devkit-prod.iam.gserviceaccount.com' >> "$BASH_ENV" ;;
+            esac
+
 jobs:
   build:
     docker:
@@ -50,6 +64,7 @@ jobs:
       - gcp-gcr/build-image:
           image: $CIRCLE_PROJECT_REPONAME
           tag: $CIRCLE_SHA1
+      - select-gcp-account
       - gcp-gcr/gcr-auth:
           use_oidc: true
           oidc_token_version: v3
@@ -65,6 +80,7 @@ jobs:
     steps:
       - checkout
       - pulumi/login
+      - select-gcp-account
       - gcp-cli/setup:
           use_oidc: true
           oidc_token_version: v3
@@ -88,6 +104,7 @@ jobs:
       USE_GKE_GCLOUD_AUTH_PLUGIN: 'True'
     steps:
       - checkout
+      - select-gcp-account
       - gcp-cli/setup:
           use_oidc: true
           oidc_token_version: v3
