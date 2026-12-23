@@ -262,7 +262,13 @@ export const newGuardedPage = async (
   browser: puppeteer.Browser,
   opts: GuardPageOptions = {},
 ): Promise<puppeteer.Page> => {
-  const page = await browser.newPage();
+  // Requests share a browser. Tabs of the same window hide each other, and
+  // Chrome pauses rendering in hidden tabs, which stalls screenshots for many
+  // seconds. A window per page keeps every page visible.
+  const page = await browser.newPage({ type: 'window' });
+  // Calls to a crashed page hang until they time out. Closing it fails them
+  // right away.
+  page.on('error', () => void page.close().catch(() => undefined));
   try {
     await guardPage(page, opts);
   } catch (err) {

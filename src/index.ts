@@ -3,12 +3,12 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import helmet from '@fastify/helmet';
 // import rateLimit from '@fastify/rate-limit';
 import * as puppeteer from 'puppeteer';
-import * as genericPool from 'generic-pool';
 import cors from '@fastify/cors';
 
 import './config';
 import trace from './trace';
 import auth from './auth';
+import { BrowserPool } from './browserPool';
 import {
   scrape,
   scrapeIcon,
@@ -126,60 +126,26 @@ const scrapeMediumVoters = async (
   return { failed: true };
 };
 
-const pptrPool = genericPool.createPool(
-  {
-    create: () =>
-      puppeteer.launch({
-        headless: true,
-        args: ['--disable-dev-shm-usage', '--disable-gpu', '--no-sandbox'],
-        // Puppeteer turns Chrome's popup blocker off by default. Popups open
-        // in new pages that the SSRF request guard is not attached to, and
-        // nothing here needs them, so keep the blocker on.
-        ignoreDefaultArgs: ['--disable-popup-blocking'],
-      }),
-    destroy: (client) => client.close(),
-  },
-  {
-    min: 5,
-    max: 15,
-    evictionRunIntervalMillis: 1000 * 60,
-    acquireTimeoutMillis: 1000 * 10,
-    softIdleTimeoutMillis: 1000 * 60 * 5,
-  },
-);
+const launchBrowser = (): Promise<puppeteer.Browser> =>
+  puppeteer.launch({
+    headless: true,
+    args: ['--disable-dev-shm-usage', '--disable-gpu', '--no-sandbox'],
+    // Puppeteer turns Chrome's popup blocker off by default. Popups open
+    // in new pages that the SSRF request guard is not attached to, and
+    // nothing here needs them, so keep the blocker on.
+    ignoreDefaultArgs: ['--disable-popup-blocking'],
+    // By default Puppeteer kills the browser on these signals, which fails
+    // the requests still being served. index.ts drains them first instead.
+    handleSIGTERM: false,
+    handleSIGINT: false,
+    handleSIGHUP: false,
+    // Fails calls to a stuck page or browser sooner than the default 180s, as
+    // each one holds a slot.
+    protocolTimeout: 60 * 1000,
+  });
 
-// Chromium's RSS grows monotonically the longer a browser process lives, even
-// when every page is closed. Pooling long-lived browsers (min: 5, never evicted
-// below min) therefore leaks memory until the pod is OOMKilled. Recycle each
-// browser after a bounded number of uses so a fresh process replaces it before
-// it bloats.
-const maxBrowserUses = parseInt(process.env.BROWSER_MAX_USES ?? '50', 10);
-const browserUses = new WeakMap<puppeteer.Browser, number>();
-
-const acquireAndRelease = async <T>(
-  callback: (browser: puppeteer.Browser) => Promise<T>,
-): Promise<T> => {
-  const browser = await pptrPool.acquire();
-  try {
-    const result = await callback(browser);
-    const uses = (browserUses.get(browser) ?? 0) + 1;
-    if (uses >= maxBrowserUses) {
-      browserUses.delete(browser);
-      // Permanently remove this browser; the pool recreates one to keep `min`.
-      await pptrPool.destroy(browser).catch(() => undefined);
-    } else {
-      browserUses.set(browser, uses);
-      await pptrPool.release(browser);
-    }
-    return result;
-  } catch (err) {
-    // On failure the browser may be in a bad state — discard it (matches the
-    // previous pool.use() behavior) so a fresh process replaces it.
-    browserUses.delete(browser);
-    await pptrPool.destroy(browser).catch(() => undefined);
-    throw err;
-  }
-};
+const maxConcurrency = parseInt(process.env.MAX_CONCURRENCY ?? '10', 10);
+const maxBrowserUses = parseInt(process.env.BROWSER_MAX_USES ?? '100', 10);
 
 export interface AppOptions {
   /**
@@ -238,12 +204,16 @@ export default function app({
   });
   app.server.keepAliveTimeout = 650 * 1000;
 
-  pptrPool.on('factoryCreateError', (err) => {
-    app.log.fatal({ err }, 'failed to create a puppeteer instance');
-  });
-
-  pptrPool.on('factoryDestroyError', (err) => {
-    app.log.fatal({ err }, 'failed to destroy a puppeteer instance');
+  const pool = new BrowserPool({
+    launch: launchBrowser,
+    maxConcurrency,
+    // Callers retry failed requests, so in a burst it is cheaper to let them wait
+    // for a slot than to fail them and render again.
+    acquireTimeoutMillis: 1000 * 20,
+    maxUses: maxBrowserUses,
+    isBrowserError: (err) => err instanceof puppeteer.ProtocolError,
+    maxConsecutiveFailures: 5,
+    onError: (err, msg) => app.log.fatal({ err }, msg),
   });
 
   // Pinned to the headers fastify-helmet 5 (helmet 4) sent. Later helmet
@@ -280,10 +250,8 @@ export default function app({
   app.register(trace, { enabled: isProd });
   app.register(auth, { secret: process.env.ACCESS_SECRET });
 
-  app.addHook('onClose', async () => {
-    await pptrPool.drain();
-    await pptrPool.clear();
-  });
+  app.addHook('onReady', () => pool.warmUp());
+  app.addHook('onClose', () => pool.close());
 
   app.get('/health', { schema: healthCheckSchema }, (req, res) => {
     res.type('application/health+json');
@@ -291,7 +259,7 @@ export default function app({
   });
 
   app.get('/ready', { schema: healthCheckSchema }, (req, res) => {
-    const isBusy = pptrPool.available === 0;
+    const isBusy = pool.saturated;
     res.type('application/health+json');
     if (isBusy) {
       res.status(503).send({ status: 'no available resources' });
@@ -320,7 +288,7 @@ export default function app({
       }
       req.log.info({ url }, 'starting to scrape source');
       try {
-        await acquireAndRelease(async (browser) => {
+        await pool.use(async (browser) => {
           let data = await scrape(
             url,
             browser,
@@ -331,10 +299,6 @@ export default function app({
               if (res.status() >= 400) {
                 throw new Error('unexpected response');
               }
-
-              page.on('error', (msg) => {
-                throw msg;
-              });
 
               const [source, rss] = await Promise.all([
                 scrapeSource(page),
@@ -390,7 +354,7 @@ export default function app({
       if (await rejectBlockedUrl(req, res, url)) {
         return;
       }
-      await acquireAndRelease(async (browser) => {
+      await pool.use(async (browser) => {
         const data = await scrape(
           url,
           browser,
@@ -414,7 +378,7 @@ export default function app({
       if (req.body.url && (await rejectBlockedUrl(req, res, req.body.url))) {
         return;
       }
-      await acquireAndRelease(async (browser) => {
+      await pool.use(async (browser) => {
         const page = await newGuardedPage(browser, guardFor(req));
         try {
           const {
@@ -473,7 +437,7 @@ export default function app({
       if (req.body.url && (await rejectBlockedUrl(req, res, req.body.url))) {
         return;
       }
-      await acquireAndRelease(async (browser) => {
+      await pool.use(async (browser) => {
         const page = await newGuardedPage(browser, guardFor(req));
         try {
           if (req.body.url) {

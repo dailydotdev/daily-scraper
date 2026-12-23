@@ -11,15 +11,9 @@ RUN apt-get update \
     && wget -q -O - https://dl-ssl.google.com/linux/linux_signing_key.pub | apt-key add - \
     && sh -c 'echo "deb [arch=amd64] http://dl.google.com/linux/chrome/deb/ stable main" >> /etc/apt/sources.list.d/google.list' \
     && apt-get update \
-    && apt-get install -y google-chrome-stable fonts-roboto fonts-noto fonts-noto-color-emoji libxss1 unzip \
+    && apt-get install -y google-chrome-stable fonts-roboto fonts-noto fonts-noto-color-emoji libxss1 unzip tini \
       --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
-
-# If running Docker >= 1.13.0 use docker run's --init arg to reap zombie processes, otherwise
-# uncomment the following lines to have `dumb-init` as PID 1
-# ADD https://github.com/Yelp/dumb-init/releases/download/v1.2.0/dumb-init_1.2.0_amd64 /usr/local/bin/dumb-init
-# RUN chmod +x /usr/local/bin/dumb-init
-# ENTRYPOINT ["dumb-init", "--"]
 
 # Add user so we don't need --no-sandbox.
 RUN groupadd -r pptruser && useradd -r -g pptruser -G audio,video pptruser \
@@ -40,5 +34,8 @@ RUN npx --no-install puppeteer browsers install chrome
 
 COPY build ./
 
-CMD ["npm", "run", "start"]
+# tini reaps the zombie processes Chrome leaves behind and passes SIGTERM to node,
+# which finishes the requests in flight before it exits.
+ENTRYPOINT ["tini", "--"]
+CMD ["node", "index.js"]
 
