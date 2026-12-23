@@ -37,6 +37,14 @@ The scraper can find the icon, RSS feed, name, and other relevant information fo
 
   * `scrape` - Stores many utility functions to scrape information from a webpage.
 
+## Browser and scaling
+
+Every request gets its own page in one shared Chrome (`src/browserPool.ts`). These environment variables tune it:
+
+* `MAX_CONCURRENCY` (default `10`) - requests served at the same time per pod. The rest wait up to 20 seconds for a slot, and `/ready` returns 503 when as many are waiting.
+
+* `BROWSER_MAX_USES` (default `100`) - requests a Chrome process serves before a fresh one replaces it, which bounds its memory growth.
+
 ## Local environment
 
 Daily Scraper requires nothing to run. It doesn't need any database or a service.

@@ -24,20 +24,17 @@ const { serviceAccount } = createServiceAccountAndGrantRoles(
   isAdhocEnv
 );
 
-// Steady-state working set is ~900-1130Mi (a pod pools up to 15 Chromium
-// browsers under load), so a 896Mi request kept pods permanently >100% of
-// request and the memory HPA metric on edge. Request it at the real working set
-// so CPU becomes the primary scaling signal; limit is 2.5Gi for headroom (pods
-// were OOMKilled at 2Gi).
+// A pod runs one shared Chrome: ~300Mi idle, ~900Mi at 2 concurrent requests
+// and ~1.3Gi at 8 in load tests. The limit leaves room for heavy pages and for
+// two browsers overlapping while one is recycled.
 const memory = 1280
 const maxMemory = 2560
 
 const namespace = isAdhocEnv ? 'local' : 'daily';
 
-// The HPA reads both CPU and memory, and both sit near their targets, so it
-// used to add and remove pods every few minutes. Each new pod could need a new
-// spot node, and the node was removed again minutes later. Scale up as before,
-// but only scale down after 10 minutes of lower load, one pod a minute.
+// Each new pod can need a new spot node, so avoid adding and removing pods every
+// few minutes. Scale up right away, but only scale down after 10 minutes of
+// lower load, one pod a minute.
 const hpaBehavior: k8s.types.input.autoscaling.v2.HorizontalPodAutoscalerBehavior =
   {
     scaleDown: {
@@ -64,7 +61,7 @@ deployApplicationSuite({
       memory: `${maxMemory}Mi`,
     },
     requests: {
-      cpu: '144m',
+      cpu: '400m',
       memory: `${memory}Mi`
     },
     readinessProbe: {
@@ -78,8 +75,15 @@ deployApplicationSuite({
       httpGet: { path: '/health', port: 'http' },
       initialDelaySeconds: 10,
     },
-    metric: { type: 'memory_cpu', cpu: 150, memory: 150 },
+    // One render takes most of a core for about a second, so a low CPU target
+    // reads one or two renders as load and adds pods (it was 216m per pod, which
+    // kept 10 pods on average for 0.8 cores of work). This is 500m per pod.
+    // Memory follows the browser's age rather than traffic, so it is left out.
+    metric: { type: 'memory_cpu', cpu: 125, memory: false },
     hpaBehavior,
+    // Keep serving for 15s after a pod is told to stop, until the service no
+    // longer routes to it. Then SIGTERM drains what is still in flight.
+    disableLifecycle: false,
     ports: [{ containerPort: 3000, name: 'http' }],
     servicePorts: [{ targetPort: 3000, port: 80, name: 'http' }],
     createService: true,
