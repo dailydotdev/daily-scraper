@@ -390,12 +390,14 @@ export default function app({
             keepFonts = false,
           } = req.body;
 
+          let pageStatus: number | undefined;
           if (req.body.url) {
             await page.setViewport({ width, height, deviceScaleFactor });
-            await page.goto(req.body.url, {
+            const pageRes = await page.goto(req.body.url, {
               waitUntil: 'networkidle0',
               timeout: 10000,
             });
+            pageStatus = pageRes?.status();
             await page.evaluate((keep) => {
               document.documentElement.style.background = 'transparent';
               if (!keep) {
@@ -410,6 +412,16 @@ export default function app({
           }
 
           const element = await page.$(req.body.selector);
+          if (!element) {
+            // The page doesn't exist, so another attempt can't succeed. Callers
+            // retry a 500 but not a 404.
+            if (pageStatus === 404 || pageStatus === 410) {
+              return res.status(404).send({ error: 'page not found' });
+            }
+            throw new Error(
+              `selector not found on page (status ${pageStatus ?? 'none'})`,
+            );
+          }
           const buffer = await element.screenshot({
             type: imageType,
             encoding: 'binary',
