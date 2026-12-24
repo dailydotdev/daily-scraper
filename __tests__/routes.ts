@@ -117,6 +117,33 @@ describe('POST /screenshot', () => {
     await screenshot('/notfound', 'pre').expect(200);
   });
 
+  it('should render identical requests that overlap once', async () => {
+    fileServer = await setupStaticServer();
+    let loads = 0;
+    fileServer.server.on('request', (req) => {
+      loads += req.url === '/noMeta.html' ? 1 : 0;
+    });
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        screenshot('/noMeta.html', 'body').expect(200),
+      ),
+    );
+    expect(loads).toEqual(1);
+    results.forEach((res) => expect(res.body).toEqual(results[0].body));
+    await screenshot('/noMeta.html', 'body').expect(200);
+    expect(loads).toEqual(2);
+  });
+
+  it('should not mix up requests that differ', async () => {
+    fileServer = await setupStaticServer();
+    const [png, missing] = await Promise.all([
+      screenshot('/title.html', 'body'),
+      screenshot('/notfound', '#missing'),
+    ]);
+    expect(png.status).toEqual(200);
+    expect(missing.status).toEqual(404);
+  });
+
   // Callers retry a 500, and a page that loaded can still have failed to render.
   it('should return 500 when an existing page lacks the element', async () => {
     fileServer = await setupStaticServer();
