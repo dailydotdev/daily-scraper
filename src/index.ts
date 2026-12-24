@@ -9,6 +9,7 @@ import './config';
 import trace from './trace';
 import auth from './auth';
 import { BrowserPool } from './browserPool';
+import { InFlight } from './inFlight';
 import {
   scrape,
   scrapeIcon,
@@ -215,6 +216,9 @@ export default function app({
     maxConsecutiveFailures: 5,
     onError: (err, msg) => app.log.fatal({ err }, msg),
   });
+  const screenshots = new InFlight<
+    { type: string; image: Buffer } | undefined
+  >();
 
   // Pinned to the headers fastify-helmet 5 (helmet 4) sent. Later helmet
   // majors add cross-origin and origin-agent-cluster headers, a form-action
@@ -378,63 +382,71 @@ export default function app({
       if (req.body.url && (await rejectBlockedUrl(req, res, req.body.url))) {
         return;
       }
-      await pool.use(async (browser) => {
-        const page = await newGuardedPage(browser, guardFor(req));
-        try {
-          const {
-            width = 1280,
-            height = 768,
-            deviceScaleFactor = 2,
-            imageType = 'png',
-            quality,
-            keepFonts = false,
-          } = req.body;
+      // A link that is shared widely brings many requests for the same image at
+      // once, before any cache has it. Render it once for all of them.
+      const shot = await screenshots.run(JSON.stringify(req.body), () =>
+        pool.use(async (browser) => {
+          const page = await newGuardedPage(browser, guardFor(req));
+          try {
+            const {
+              width = 1280,
+              height = 768,
+              deviceScaleFactor = 2,
+              imageType = 'png',
+              quality,
+              keepFonts = false,
+            } = req.body;
 
-          let pageStatus: number | undefined;
-          if (req.body.url) {
-            await page.setViewport({ width, height, deviceScaleFactor });
-            const pageRes = await page.goto(req.body.url, {
-              waitUntil: 'networkidle0',
-              timeout: 10000,
-            });
-            pageStatus = pageRes?.status();
-            await page.evaluate((keep) => {
-              document.documentElement.style.background = 'transparent';
-              if (!keep) {
-                document.documentElement.style.fontFamily = "'Roboto'";
-              }
-            }, keepFonts);
-          } else {
-            await page.setContent(req.body.content, {
-              waitUntil: 'load',
-              timeout: 10000,
-            });
-          }
-
-          const element = await page.$(req.body.selector);
-          if (!element) {
-            // The page doesn't exist, so another attempt can't succeed. Callers
-            // retry a 500 but not a 404.
-            if (pageStatus === 404 || pageStatus === 410) {
-              return res.status(404).send({ error: 'page not found' });
+            let pageStatus: number | undefined;
+            if (req.body.url) {
+              await page.setViewport({ width, height, deviceScaleFactor });
+              const pageRes = await page.goto(req.body.url, {
+                waitUntil: 'networkidle0',
+                timeout: 10000,
+              });
+              pageStatus = pageRes?.status();
+              await page.evaluate((keep) => {
+                document.documentElement.style.background = 'transparent';
+                if (!keep) {
+                  document.documentElement.style.fontFamily = "'Roboto'";
+                }
+              }, keepFonts);
+            } else {
+              await page.setContent(req.body.content, {
+                waitUntil: 'load',
+                timeout: 10000,
+              });
             }
-            throw new Error(
-              `selector not found on page (status ${pageStatus ?? 'none'})`,
-            );
+
+            const element = await page.$(req.body.selector);
+            if (!element) {
+              // The page doesn't exist, so another attempt can't succeed. Callers
+              // retry a 500 but not a 404.
+              if (pageStatus === 404 || pageStatus === 410) {
+                return undefined;
+              }
+              throw new Error(
+                `selector not found on page (status ${pageStatus ?? 'none'})`,
+              );
+            }
+            const buffer = await element.screenshot({
+              type: imageType,
+              encoding: 'binary',
+              // JPEG has no alpha, and asking to omit a background it cannot
+              // represent makes Chrome render the transparent areas black.
+              omitBackground: imageType === 'png',
+              ...(imageType === 'jpeg' && { quality: quality ?? 85 }),
+            });
+            return { type: `image/${imageType}`, image: Buffer.from(buffer) };
+          } finally {
+            await page.close();
           }
-          const buffer = await element.screenshot({
-            type: imageType,
-            encoding: 'binary',
-            // JPEG has no alpha, and asking to omit a background it cannot
-            // represent makes Chrome render the transparent areas black.
-            omitBackground: imageType === 'png',
-            ...(imageType === 'jpeg' && { quality: quality ?? 85 }),
-          });
-          res.type(`image/${imageType}`).send(Buffer.from(buffer));
-        } finally {
-          await page.close();
-        }
-      });
+        }),
+      );
+      if (!shot) {
+        return res.status(404).send({ error: 'page not found' });
+      }
+      return res.type(shot.type).send(shot.image);
     },
   );
 
