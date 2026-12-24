@@ -91,3 +91,36 @@ it('should indicate that the medium article does not exist', async () => {
     .expect(200);
   expect(res.body).toEqual({ failed: true, error: '4xx' });
 });
+
+describe('POST /screenshot', () => {
+  const screenshot = (path: string, selector: string) =>
+    request(app.server)
+      .post('/screenshot')
+      .send({ url: `http://localhost:6789${path}`, selector });
+
+  it('should capture the element', async () => {
+    fileServer = await setupStaticServer();
+    await screenshot('/title.html', 'body')
+      .expect(200)
+      .expect('content-type', 'image/png');
+  });
+
+  it('should return 404 when the page does not exist', async () => {
+    fileServer = await setupStaticServer();
+    await screenshot('/notfound', '#missing').expect(404, {
+      error: 'page not found',
+    });
+  });
+
+  it('should capture a not found page that has the element', async () => {
+    fileServer = await setupStaticServer();
+    await screenshot('/notfound', 'pre').expect(200);
+  });
+
+  // Callers retry a 500, and a page that loaded can still have failed to render.
+  it('should return 500 when an existing page lacks the element', async () => {
+    fileServer = await setupStaticServer();
+    const res = await screenshot('/source.html', '#missing').expect(500);
+    expect(res.body.message).toEqual('selector not found on page (status 200)');
+  });
+});
