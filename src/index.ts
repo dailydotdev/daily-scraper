@@ -10,6 +10,7 @@ import trace from './trace';
 import auth from './auth';
 import { BrowserPool } from './browserPool';
 import { InFlight } from './inFlight';
+import { loadPage } from './loadPage';
 import {
   scrape,
   scrapeIcon,
@@ -217,7 +218,7 @@ export default function app({
     onError: (err, msg) => app.log.fatal({ err }, msg),
   });
   const screenshots = new InFlight<
-    { type: string; image: Buffer } | undefined
+    { type: string; image: Buffer; complete: boolean } | undefined
   >();
 
   // Pinned to the headers fastify-helmet 5 (helmet 4) sent. Later helmet
@@ -398,13 +399,12 @@ export default function app({
             } = req.body;
 
             let pageStatus: number | undefined;
+            let complete = true;
             if (req.body.url) {
               await page.setViewport({ width, height, deviceScaleFactor });
-              const pageRes = await page.goto(req.body.url, {
-                waitUntil: 'networkidle0',
-                timeout: 10000,
-              });
-              pageStatus = pageRes?.status();
+              const loaded = await loadPage(page, req.body.url, 10000);
+              pageStatus = loaded.status;
+              complete = loaded.complete;
               await page.evaluate((keep) => {
                 document.documentElement.style.background = 'transparent';
                 if (!keep) {
@@ -437,7 +437,11 @@ export default function app({
               omitBackground: imageType === 'png',
               ...(imageType === 'jpeg' && { quality: quality ?? 85 }),
             });
-            return { type: `image/${imageType}`, image: Buffer.from(buffer) };
+            return {
+              type: `image/${imageType}`,
+              image: Buffer.from(buffer),
+              complete,
+            };
           } finally {
             await page.close();
           }
@@ -445,6 +449,11 @@ export default function app({
       );
       if (!shot) {
         return res.status(404).send({ error: 'page not found' });
+      }
+      if (!shot.complete) {
+        req.log.warn({ url: req.body.url }, 'screenshot is missing pictures');
+        // The picture may load next time, so callers shouldn't keep this long.
+        res.header('cache-control', 'public, max-age=300, s-maxage=300');
       }
       return res.type(shot.type).send(shot.image);
     },
