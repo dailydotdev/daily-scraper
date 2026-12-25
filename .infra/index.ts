@@ -1,4 +1,4 @@
-import { Input } from '@pulumi/pulumi';
+import { Input, runtime } from '@pulumi/pulumi';
 import * as k8s from '@pulumi/kubernetes';
 import {
   config,
@@ -45,6 +45,30 @@ const hpaBehavior: k8s.types.input.autoscaling.v2.HorizontalPodAutoscalerBehavio
   };
 
 const envVars = config.requireObject<Record<string, string>>('env');
+
+// With about 3 pods on spot nodes, one node shutting down can take most of them.
+// Prefer other nodes and zones, but still start a pod when only one has room.
+// deployApplicationSuite has no option for this, so add it to the deployment.
+const spreadAcross = (
+  topologyKey: string
+): k8s.types.input.core.v1.TopologySpreadConstraint => ({
+  maxSkew: 1,
+  topologyKey,
+  whenUnsatisfiable: 'ScheduleAnyway',
+  labelSelector: { matchLabels: { app: name } },
+  // Count only the version being rolled out, not the pods it replaces.
+  matchLabelKeys: ['pod-template-hash'],
+});
+
+runtime.registerStackTransformation(({ type, props, opts }) => {
+  if (type === 'kubernetes:apps/v1:Deployment') {
+    props.spec.template.spec.topologySpreadConstraints = [
+      spreadAcross('kubernetes.io/hostname'),
+      spreadAcross('topology.kubernetes.io/zone'),
+    ];
+  }
+  return { props, opts };
+});
 
 deployApplicationSuite({
   name,
