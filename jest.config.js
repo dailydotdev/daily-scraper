@@ -18,7 +18,7 @@ module.exports = {
     ],
   },
   transformIgnorePatterns: [
-    '/node_modules/(?!(puppeteer|puppeteer-core|@puppeteer/browsers|chromium-bidi|modern-tar)/)',
+    '/node_modules/(?!(puppeteer|puppeteer-core|@puppeteer/browsers|chromium-bidi|modern-tar|content-disposition)/)',
   ],
   testTimeout: 20000,
 };
